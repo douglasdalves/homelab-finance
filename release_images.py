@@ -1,8 +1,10 @@
 """Publish the two tested Docker archives as a verified pair of GHCR indexes."""
 
+import hashlib
 import json
 import re
 import subprocess
+import tarfile
 
 ARCHES = ("amd64", "arm64")
 COMPONENTS = ("api", "web")
@@ -49,11 +51,29 @@ def check_image(reference, arch, sha):
         raise RuntimeError(f"Unexpected platform for {reference}")
     if labels.get("org.opencontainers.image.revision") != sha:
         raise RuntimeError(f"Unexpected revision for {reference}")
-    return checked_digest(info["Id"])
 
 
-def push_child(repo, local, arch, sha, attempt):
-    image_id = check_image(local, arch, sha)
+def config_digests(archive, arch):
+    """Hash the exact config blobs exported by docker save, not local image IDs."""
+    tags = {f"finance-ci-{key}:{arch}" for key in COMPONENTS}
+    result = {}
+    with tarfile.open(archive, "r:") as bundle:
+        entries = json.load(bundle.extractfile("manifest.json"))
+        for entry in entries:
+            for tag in tags.intersection(entry.get("RepoTags") or []):
+                if tag in result:
+                    raise ValueError(f"Duplicate image in archive: {tag}")
+                member = bundle.getmember(entry["Config"])
+                if not member.isfile():
+                    raise ValueError(f"Invalid image config for {tag}")
+                data = bundle.extractfile(member).read()
+                result[tag] = "sha256:" + hashlib.sha256(data).hexdigest()
+    if result.keys() != tags:
+        raise ValueError(f"Missing images in archive: {sorted(tags - result.keys())}")
+    return result
+
+
+def push_child(repo, local, arch, attempt, expected):
     target = f"{repo}:ci-{attempt}-{arch}"
     run("docker", "tag", local, target)
     output = run("docker", "push", "--platform", f"linux/{arch}", target)
@@ -61,19 +81,25 @@ def push_child(repo, local, arch, sha, attempt):
     if not match:
         raise RuntimeError(f"Missing push digest for {target}")
     child = match[1]
-    if manifest(f"{repo}@{child}")["config"]["digest"] != image_id:
-        raise RuntimeError("Published config differs from the tested image")
+    actual = checked_digest(manifest(f"{repo}@{child}")["config"]["digest"])
+    if actual != expected:
+        raise RuntimeError(
+            f"Published config differs for {local}: expected {expected}, got {actual}"
+        )
+    print(f"Verified {local} config {actual}")
     return child
 
 
 def create_indexes(repos, sha, attempt, directory):
     children = {key: {} for key in COMPONENTS}
     for arch in ARCHES:
-        run("docker", "load", "-i", str(directory / f"images-{arch}.tar"))
+        archive = directory / f"images-{arch}.tar"
+        configs = config_digests(archive, arch)
+        run("docker", "load", "-i", str(archive))
         for key, repo in repos.items():
-            children[key][arch] = push_child(
-                repo, f"finance-ci-{key}:{arch}", arch, sha, attempt
-            )
+            local = f"finance-ci-{key}:{arch}"
+            check_image(local, arch, sha)
+            children[key][arch] = push_child(repo, local, arch, attempt, configs[local])
     result = {}
     for key, repo in repos.items():
         candidate = f"{repo}:ci-{attempt}"
