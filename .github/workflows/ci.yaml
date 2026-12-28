@@ -73,4 +73,5 @@ jobs:
       - name: Construir e testar as duas imagens
         env:
           DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
+          FINANCE_TEST_QEMU: ${{ matrix.arch == 'arm64' && '1' || '0' }}
         run: python tests/smoke_compose.py

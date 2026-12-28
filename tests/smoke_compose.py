@@ -3,6 +3,7 @@
 import json
 import os
 import subprocess
+import sys
 import time
 import uuid
 from pathlib import Path
@@ -10,6 +11,8 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
+EMULATED = os.environ.get("FINANCE_TEST_QEMU") == "1"
+WAIT_SECONDS = "120" if EMULATED else "60"
 RECORDS = {
     "housing": {"year": 2026, "month": 1, "item": "test", "amount": 12},
     "investments": {
@@ -87,6 +90,23 @@ def inspect_value(container, expression):
     ).strip()
 
 
+def report_failure(compose):
+    """Collect diagnostics while the isolated containers still exist."""
+    for args in (("ps", "-a"), ("logs", "--no-color", "--tail", "60")):
+        try:
+            print(compose(*args), file=sys.stderr)
+        except subprocess.CalledProcessError as exc:
+            print(exc, file=sys.stderr)
+    for service in ("finance-api", "finance-dashboard"):
+        try:
+            container = compose("ps", "-a", "-q", service)
+            if container:
+                state = inspect_value(container, "{{json .State.Health}}")
+                print(f"{service} health: {state}", file=sys.stderr)
+        except subprocess.CalledProcessError as exc:
+            print(exc, file=sys.stderr)
+
+
 def check_platform(compose):
     expected = os.environ.get("DOCKER_DEFAULT_PLATFORM")
     if not expected:
@@ -119,7 +139,7 @@ def check_recovery(compose, base):
         "run", "-d", "--no-deps", "--entrypoint", "sleep", "finance-dashboard", "90"
     )
     try:
-        compose("up", "-d", "--wait", "--wait-timeout", "45", "finance-api")
+        compose("up", "-d", "--wait", "--wait-timeout", WAIT_SECONDS, "finance-api")
     finally:
         subprocess.run(["docker", "rm", "-f", holder], check=True)
     new_ip = inspect_value(compose("ps", "-q", "finance-api"), ip)
@@ -140,10 +160,13 @@ def check_recovery(compose, base):
 
 def main():
     project = "finance-test-" + uuid.uuid4().hex
+    compose_files = ["-f", "infra/compose.yaml"]
+    if EMULATED:
+        compose_files.extend(["-f", "infra/compose.qemu.yaml"])
 
     def compose(*args):
         return subprocess.check_output(
-            ["docker", "compose", "-p", project, "-f", "infra/compose.yaml", *args],
+            ["docker", "compose", "-p", project, *compose_files, *args],
             env={**os.environ, "FINANCE_PORT": "0"},
             cwd=ROOT,
             text=True,
@@ -151,7 +174,7 @@ def main():
 
     compose("config", "--quiet")
     try:
-        compose("up", "-d", "--build", "--wait", "--wait-timeout", "60")
+        compose("up", "-d", "--build", "--wait", "--wait-timeout", WAIT_SECONDS)
         check_platform(compose)
         before = compose("ps", "-q", "finance-api", "finance-dashboard").splitlines()
         base = wait_ready(compose)
@@ -178,7 +201,9 @@ def main():
                 raise RuntimeError("Unexpected private file")
         for route, record in RECORDS.items():
             request(base, "/api/" + route, record)
-        compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60")
+        compose(
+            "up", "-d", "--force-recreate", "--wait", "--wait-timeout", WAIT_SECONDS
+        )
         after = compose("ps", "-q", "finance-api", "finance-dashboard").splitlines()
         if len(before) != 2 or len(after) != 2 or set(before).intersection(after):
             raise RuntimeError("Containers were not recreated")
@@ -188,6 +213,9 @@ def main():
             if json.loads(request(base, "/api/" + route))["data"] != [record]:
                 raise RuntimeError("Persistence failed for " + route)
         print("PASS: dashboard, API UID, file inspection and all three datasets")
+    except Exception:
+        report_failure(compose)
+        raise
     finally:
         compose("down", "--volumes", "--rmi", "local", "--remove-orphans")
 

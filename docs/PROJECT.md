@@ -208,8 +208,16 @@ da máquina, configure a emulação antes de iniciar.
 ```bash
 bash tests/check_compose.sh
 DOCKER_DEFAULT_PLATFORM=linux/amd64 python3 tests/smoke_compose.py
-DOCKER_DEFAULT_PLATFORM=linux/arm64 python3 tests/smoke_compose.py
+FINANCE_TEST_QEMU=1 DOCKER_DEFAULT_PLATFORM=linux/arm64 python3 tests/smoke_compose.py
 ```
+
+O segundo teste acima presume emulação ARM64 em um host AMD64. Em ARM64
+nativo, omita `FINANCE_TEST_QEMU=1`. Essa variável adiciona
+`infra/compose.qemu.yaml` ao teste e amplia o período inicial da API para
+20 segundos, o limite de cada verificação para 12 segundos e a espera do
+Compose para 120 segundos. A verificação HTTP e as três tentativas da imagem
+continuam em uso. Em caso de falha, consulte o estado dos serviços, os logs
+e o histórico dos healthchecks antes do traceback no GitHub Actions.
 
 O [Compose do GHCR](../infra/compose.ghcr.yaml) é uma referência para a
 migração. A variável obrigatória `FINANCE_IMAGE_TAG` seleciona a mesma versão

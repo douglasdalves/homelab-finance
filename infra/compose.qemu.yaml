@@ -1,0 +1,6 @@
+# Only for emulated CI. Keep the image's HTTP probe and retry count.
+services:
+  finance-api:
+    healthcheck:
+      start_period: 20s
+      timeout: 12s

@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 docker compose -f infra/compose.yaml config --quiet
+docker compose -f infra/compose.yaml -f infra/compose.qemu.yaml config --quiet
 ghcr=(docker compose --env-file /dev/null -f infra/compose.ghcr.yaml config)
 unset FINANCE_IMAGE_TAG
 if "${ghcr[@]}" --quiet 2>/dev/null || FINANCE_IMAGE_TAG='' "${ghcr[@]}" --quiet 2>/dev/null; then
