@@ -46,21 +46,39 @@ os três arquivos ficam na raiz do projeto. Alterar o caminho não migra os dado
 Um diretório vazio pode resultar em um novo banco. Confira o conteúdo antes
 de iniciar a aplicação em produção.
 
-## Implantação com Nginx
+## Ambiente local com Docker Compose
 
-O Nginx escuta na porta `80`, serve os arquivos de `web/` e encaminha `/api/`
-para o serviço `finance-api:8001`. Em Compose ou outro orquestrador:
+Na raiz do projeto, com Docker Compose v2 e contêineres Linux, execute:
 
-1. Monte `web/` como `/usr/share/nginx/html` no contêiner Nginx.
-2. Monte o código e os dados no contêiner da API, não na raiz web.
-3. Configure `env_file: ./config/.env` somente no serviço da API, ou injete as
-   variáveis pelo ambiente do orquestrador.
-4. Configure `FINANCE_DB_PATH` para o caminho dentro do volume persistente.
-5. Não publique diretamente a porta `8001`; restrinja o acesso à rede interna.
+```sh
+docker compose -f infra/compose.yaml up -d --build
+docker compose -f infra/compose.yaml ps
+```
 
-O arquivo Compose não faz parte deste repositório. Atualize a implantação externa
-para usar `web/` como raiz estática e mantenha banco, arquivos JSON e configuração
-fora do volume servido.
+Abra [o dashboard local](http://127.0.0.1:8085/dashboard.html). Se a porta
+estiver ocupada, defina `FINANCE_PORT` antes de iniciar. No PowerShell, use
+`$env:FINANCE_PORT = "18085"`. A publicação fica restrita ao próprio host.
+O Nginx serve as páginas e encaminha `/api/` para `finance-api:8001` pela rede
+interna. A API executa com UID e GID 10001 e usa o volume nomeado
+`homelab-finance-local_finance_data` em `/data`. O volume começa vazio e
+independe do banco na raiz do repositório.
+
+Para parar sem apagar os dados, use `docker compose -f infra/compose.yaml down`.
+Reconstrua as imagens após alterações no código ou nas páginas. Ao adicionar
+um arquivo necessário ao runtime, inclua-o na lista permitida em
+[`.dockerignore`](../.dockerignore). Nenhum clone é montado nos contêineres.
+
+Para testar de forma isolada, execute `python tests/smoke_compose.py`.
+O teste usa um projeto exclusivo, uma porta dinâmica e um volume temporário.
+Verifica os arquivos da interface, grava registros fictícios pela API, recria
+os dois contêineres e compara as leituras. Ao final remove os recursos do teste.
+
+## Implantação no Raspberry Pi
+
+O ambiente existente usa o Compose de `automation/dc-local`. O Compose local
+não substitui essa pilha. A futura migração para o diretório persistente do
+host exige ajustar o proprietário para 10001:10001 e remover o caminho antigo
+de `FINANCE_DB_PATH`. Consulte o [plano de deploy](PLANO_DEPLOY.md) antes da troca.
 
 ## Persistência e importações
 
@@ -87,6 +105,49 @@ nem consulta dados financeiros pela API.
 fora deste repositório. Copie-o para `/etc/finance-backup.conf` no host e ajuste
 o remote do `rclone`, o nome do contêiner e o caminho do banco conforme o ambiente.
 Não versione a configuração local nem credenciais do `rclone`.
+
+### Backup completo e recuperação
+
+O novo formato exige os dois arquivos do repositório `automation`. No host com
+Python 3, execute a partir de `raspberry-scripts/scripts-bin/` após validar
+o fluxo isoladamente. Preserve a configuração existente. A instalação abaixo
+atualiza apenas os componentes do backup.
+
+```bash
+sudo install -m 644 finance_archive.py /usr/local/bin/finance_archive.py
+sudo install -m 755 finance_backup.sh /usr/local/bin/finance_backup.sh
+```
+
+O script usa a API de backup do SQLite e inclui os dois JSON e um manifesto.
+As leituras são sequenciais. Suspenda as gravações para obter um ponto de
+recuperação comum antes de uma migração. O ZIP não é criptografado pelo
+script. Restrinja o acesso ao destino remoto e ao diretório local.
+
+O script testa a restauração antes do envio, compara o conteúdo baixado com o
+ZIP original e mantém a última cópia confirmada em `BACKUP_DIR/finance-latest.zip`.
+A retenção remota abrange os padrões `finance-*.zip` e `finance-*.db.gz`
+no primeiro nível da pasta configurada. Reserve essa pasta para o Finance.
+O diagnóstico do MCP usa a data da cópia local. Verifique também o log do
+cron para identificar falhas na limpeza remota.
+
+Para testar uma cópia remota, use o usuário com acesso ao rclone e defina
+`REMOTE_FILE` com o caminho completo do ZIP registrado no log. Use um
+diretório privado fora da aplicação.
+
+```bash
+set -e
+umask 077
+work=$(mktemp -d)
+rclone copyto "${REMOTE_FILE:?Informe o caminho remoto}" "$work/backup.zip"
+python3 /usr/local/bin/finance_archive.py restore "$work/backup.zip" "$work/dados"
+```
+
+O destino da restauração deve ser novo. O utilitário valida os nomes, o
+manifesto, a estrutura dos JSON, as tabelas e o `integrity_check`. Confira
+avisos de arquivos ausentes e compare os registros e totais com a origem
+em ambiente privado. Remova as cópias temporárias após a conferência.
+Backups antigos `.db.gz` contêm somente o SQLite e precisam ser descompactados
+com gzip em outro diretório.
 
 ## Validação de desenvolvimento
 

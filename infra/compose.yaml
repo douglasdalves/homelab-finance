@@ -1,0 +1,23 @@
+name: homelab-finance-local
+
+services:
+  finance-api:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.api
+    volumes:
+      - finance_data:/data
+    expose:
+      - "8001"
+
+  finance-dashboard:
+    build:
+      context: ..
+      dockerfile: infra/Dockerfile.web
+    depends_on:
+      - finance-api
+    ports:
+      - "127.0.0.1:${FINANCE_PORT:-8085}:80"
+
+volumes:
+  finance_data:

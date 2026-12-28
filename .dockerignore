@@ -1,0 +1,15 @@
+**
+!requirements.txt
+!finance_app_server.py
+!src/__init__.py
+!src/finance_app/__init__.py
+!src/finance_app/server.py
+!deploy/nginx/nginx.conf
+!web/index.html
+!web/dashboard.html
+!web/dashboard-insert.html
+!web/cart-invest.html
+!web/insert.html
+!web/css/dashboard.css
+!web/css/dashboard-insert.css
+!web/css/cart-invest.css
