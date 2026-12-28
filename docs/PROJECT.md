@@ -51,7 +51,7 @@ de iniciar a aplicação em produção.
 Na raiz do projeto, com Docker Compose v2 e contêineres Linux, execute:
 
 ```sh
-docker compose -f infra/compose.yaml up -d --build
+docker compose -f infra/compose.yaml up -d --build --wait
 docker compose -f infra/compose.yaml ps
 ```
 
@@ -71,12 +71,35 @@ um arquivo necessário ao runtime, inclua-o na lista permitida em
 Para testar de forma isolada, execute `python tests/smoke_compose.py`.
 O teste usa um projeto exclusivo, uma porta dinâmica e um volume temporário.
 Verifica os arquivos da interface, grava registros fictícios pela API, recria
-os dois contêineres e compara as leituras. Ao final remove os recursos do teste.
+os dois contêineres e compara as leituras. Também verifica os bloqueios de
+arquivos privados e a recuperação após troca do IP da API. Ao final remove
+os recursos do teste.
+
+### Saúde da aplicação
+
+A API inicializa o SQLite ao iniciar o processo. A consulta
+`GET /api/health` abre o banco em modo somente leitura e confere as colunas
+esperadas de `months` e `housing_costs` sem ler registros. Retorna HTTP 200
+com `{"ok": true}` em caso de sucesso ou HTTP 503 com `{"ok": false}` se a
+consulta falhar. Essa verificação não avalia a integridade completa do banco,
+a capacidade de gravação ou o conteúdo dos JSON.
+
+O Compose local aguarda a saúde da API antes de iniciar o Nginx. A imagem
+web testa a página do dashboard e o endpoint pelo proxy a cada cinco
+segundos. Após três falhas consecutivas fora do período inicial, o Docker
+marca o serviço como `unhealthy`. Esse estado por si só não reinicia a API.
+O Nginx usa o DNS interno do Docker (`127.0.0.11`) com cache de dois segundos
+para reencontrar a API quando ela volta com outro IP.
+
+Para conferir pelo host, consulte `http://127.0.0.1:8085/api/health` ou ajuste
+a porta conforme `FINANCE_PORT`. Use `docker compose -f infra/compose.yaml ps`
+para ver a saúde dos dois serviços.
 
 ## Implantação no Raspberry Pi
 
 O ambiente existente usa o Compose de `automation/dc-local`. O Compose local
-não substitui essa pilha. A futura migração para o diretório persistente do
+não substitui essa pilha. Os healthchecks das novas imagens só entram em
+produção quando elas forem adotadas. A futura migração para o diretório persistente do
 host exige ajustar o proprietário para 10001:10001 e remover o caminho antigo
 de `FINANCE_DB_PATH`. Consulte o [plano de deploy](PLANO_DEPLOY.md) antes da troca.
 

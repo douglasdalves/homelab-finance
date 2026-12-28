@@ -6,7 +6,7 @@ import subprocess
 import time
 import uuid
 from pathlib import Path
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -56,7 +56,8 @@ def wait_ready(compose):
     base = "http://" + address
     for _ in range(30):
         try:
-            request(base, "/api/housing")
+            if json.loads(request(base, "/api/health")) != {"ok": True}:
+                raise RuntimeError("Unexpected health response")
             break
         except URLError:
             time.sleep(1)
@@ -68,6 +69,61 @@ def wait_ready(compose):
             if request(base, route) != path.read_bytes():
                 raise RuntimeError("Unexpected content for " + route)
     return base
+
+
+def expect_error(base, route, statuses):
+    try:
+        request(base, route)
+    except HTTPError as exc:
+        if exc.code in statuses:
+            return
+        raise
+    raise RuntimeError("Unexpected success for " + route)
+
+
+def inspect_value(container, expression):
+    return subprocess.check_output(
+        ["docker", "inspect", "-f", expression, container], text=True
+    ).strip()
+
+
+def check_recovery(compose, base):
+    web = compose("ps", "-q", "finance-dashboard")
+    ip = "{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}"
+    health = "{{.State.Health.Status}}"
+    old_ip = inspect_value(compose("ps", "-q", "finance-api"), ip)
+    compose("rm", "-s", "-f", "finance-api")
+    expect_error(base, "/api/health", {502, 504})
+    request(base, "/dashboard.html")
+    for _ in range(40):
+        if inspect_value(web, health) == "unhealthy":
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("Dashboard failed to detect API outage")
+
+    # Occupy a network address so Docker does not immediately reuse the old IP.
+    holder = compose(
+        "run", "-d", "--no-deps", "--entrypoint", "sleep", "finance-dashboard", "90"
+    )
+    try:
+        compose("up", "-d", "--wait", "--wait-timeout", "45", "finance-api")
+    finally:
+        subprocess.run(["docker", "rm", "-f", holder], check=True)
+    new_ip = inspect_value(compose("ps", "-q", "finance-api"), ip)
+    if not new_ip or old_ip == new_ip:
+        raise RuntimeError("API address did not change")
+    for _ in range(30):
+        if inspect_value(web, health) == "healthy":
+            break
+        time.sleep(1)
+    else:
+        raise RuntimeError("Dashboard failed to recover")
+    if compose("ps", "-q", "finance-dashboard") != web:
+        raise RuntimeError("Dashboard was replaced")
+    if wait_ready(compose) != base:
+        raise RuntimeError("Dashboard address changed")
+    print("PASS: proxy detected outage and recovered after API IP change")
 
 
 def main():
@@ -83,9 +139,19 @@ def main():
 
     compose("config", "--quiet")
     try:
-        compose("up", "-d", "--build")
+        compose("up", "-d", "--build", "--wait", "--wait-timeout", "60")
         before = compose("ps", "-q", "finance-api", "finance-dashboard").splitlines()
         base = wait_ready(compose)
+        for path in (
+            "/finance.db",
+            "/data/finance.db",
+            "/investments.json",
+            "/fixed_income.json",
+            "/.env",
+            "/config/.env",
+            "/server.py",
+        ):
+            expect_error(base, path, {403, 404})
         if compose("exec", "-T", "finance-api", "id", "-u") != "10001":
             raise RuntimeError("Unexpected API UID")
         for service, folder in (
@@ -99,17 +165,18 @@ def main():
                 raise RuntimeError("Unexpected private file")
         for route, record in RECORDS.items():
             request(base, "/api/" + route, record)
-        compose("up", "-d", "--force-recreate")
+        compose("up", "-d", "--force-recreate", "--wait", "--wait-timeout", "60")
         after = compose("ps", "-q", "finance-api", "finance-dashboard").splitlines()
         if len(before) != 2 or len(after) != 2 or set(before).intersection(after):
             raise RuntimeError("Containers were not recreated")
         base = wait_ready(compose)
+        check_recovery(compose, base)
         for route, record in RECORDS.items():
             if json.loads(request(base, "/api/" + route))["data"] != [record]:
                 raise RuntimeError("Persistence failed for " + route)
         print("PASS: dashboard, API UID, file inspection and all three datasets")
     finally:
-        compose("down", "--volumes", "--rmi", "local")
+        compose("down", "--volumes", "--rmi", "local", "--remove-orphans")
 
 
 if __name__ == "__main__":

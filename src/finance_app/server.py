@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import tempfile
+from contextlib import closing
 from datetime import date, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
@@ -137,7 +138,8 @@ def connect_database() -> sqlite3.Connection:
 
 
 def initialize_database() -> None:
-    with connect_database() as connection:
+    connection = connect_database()
+    with closing(connection), connection:
         connection.execute(
             """
             CREATE TABLE IF NOT EXISTS months (
@@ -865,12 +867,28 @@ def validate_fixed_income_snapshots(payload: object) -> list:
     return snapshots
 
 
+def database_ready() -> bool:
+    try:
+        uri = DATABASE_FILE.resolve().as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True, timeout=0.5)) as db:
+            db.execute("SELECT label, payload FROM months LIMIT 0")
+            db.execute("SELECT year, month, item, amount FROM housing_costs LIMIT 0")
+    except (sqlite3.Error, OSError):
+        return False
+    return True
+
+
 class FinanceHandler(BaseHTTPRequestHandler):
     server_version = "FinanceAppServer/1.0"
 
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
+
+        if path in {"/api/health", "/api/health/"}:
+            ready = database_ready()
+            self._send_json({"ok": ready}, status=200 if ready else 503)
+            return
 
         if path in {"/api/investments", "/api/investments/"}:
             try:
@@ -1323,6 +1341,7 @@ def validate_storage() -> None:
 
 def main() -> None:
     validate_storage()
+    initialize_database()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), FinanceHandler)
     print(f"Finance app server listening on http://0.0.0.0:{PORT}")
     server.serve_forever()
