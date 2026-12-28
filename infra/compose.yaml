@@ -5,6 +5,8 @@ services:
     build:
       context: ..
       dockerfile: infra/Dockerfile.api
+      args:
+        BUILD_SHA: ${GITHUB_SHA:-local}
     volumes:
       - finance_data:/data
     expose:
@@ -14,6 +16,8 @@ services:
     build:
       context: ..
       dockerfile: infra/Dockerfile.web
+      args:
+        BUILD_SHA: ${GITHUB_SHA:-local}
     depends_on:
       finance-api:
         condition: service_healthy

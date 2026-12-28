@@ -109,14 +109,34 @@ def report_failure(compose):
 
 def check_platform(compose):
     expected = os.environ.get("DOCKER_DEFAULT_PLATFORM")
-    if not expected:
-        return
+    images = {}
     for service in ("finance-api", "finance-dashboard"):
         image = inspect_value(compose("ps", "-q", service), "{{.Image}}")
         actual = inspect_value(image, "{{.Os}}/{{.Architecture}}")
-        if actual != expected:
+        if expected and actual != expected:
             raise RuntimeError(f"{service}: expected {expected}, got {actual}")
+        label = '{{index .Config.Labels "org.opencontainers.image.revision"}}'
+        if inspect_value(image, label) != os.environ.get("GITHUB_SHA", "local"):
+            raise RuntimeError(f"Unexpected revision for {service}")
+        images[service] = image
         print(f"PASS: {service} on {actual}")
+    return images
+
+
+def export_images(images):
+    directory = os.environ.get("FINANCE_EXPORT_DIR")
+    if not directory:
+        return
+    arch = os.environ["DOCKER_DEFAULT_PLATFORM"].split("/")[-1]
+    destination = Path(directory)
+    destination.mkdir(parents=True, exist_ok=True)
+    tags = []
+    for service, component in (("finance-api", "api"), ("finance-dashboard", "web")):
+        tag = f"finance-ci-{component}:{arch}"
+        subprocess.run(["docker", "tag", images[service], tag], check=True)
+        tags.append(tag)
+    archive = destination / f"images-{arch}.tar"
+    subprocess.run(["docker", "save", "-o", str(archive), *tags], check=True)
 
 
 def check_recovery(compose, base):
@@ -175,7 +195,7 @@ def main():
     compose("config", "--quiet")
     try:
         compose("up", "-d", "--build", "--wait", "--wait-timeout", WAIT_SECONDS)
-        check_platform(compose)
+        images = check_platform(compose)
         before = compose("ps", "-q", "finance-api", "finance-dashboard").splitlines()
         base = wait_ready(compose)
         for path in (
@@ -212,6 +232,9 @@ def main():
         for route, record in RECORDS.items():
             if json.loads(request(base, "/api/" + route))["data"] != [record]:
                 raise RuntimeError("Persistence failed for " + route)
+        if check_platform(compose) != images:
+            raise RuntimeError("Images changed during the integration test")
+        export_images(images)
         print("PASS: dashboard, API UID, file inspection and all three datasets")
     except Exception:
         report_failure(compose)

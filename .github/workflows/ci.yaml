@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [staging, main]
+    branches: [develop, staging, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -34,9 +34,9 @@ jobs:
 
       - name: Conferir código e formatação
         run: |
-          python -m ruff check src tests finance_app_server.py
-          python -m ruff format --check src tests finance_app_server.py
-          python -m pylint src tests
+          python -m ruff check src tests finance_app_server.py release_*.py
+          python -m ruff format --check src tests finance_app_server.py release_*.py
+          python -m pylint src tests release_*.py
 
       - name: Executar testes unitários
         run: python -m unittest discover -s tests -v
@@ -70,8 +70,31 @@ jobs:
 
       - uses: docker/setup-buildx-action@v4
 
+      - name: Habilitar exportação das imagens testadas na main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+        run: echo "FINANCE_EXPORT_DIR=$RUNNER_TEMP/finance-images" >> "$GITHUB_ENV"
+
       - name: Construir e testar as duas imagens
         env:
           DOCKER_DEFAULT_PLATFORM: linux/${{ matrix.arch }}
           FINANCE_TEST_QEMU: ${{ matrix.arch == 'arm64' && '1' || '0' }}
         run: python tests/smoke_compose.py
+
+      - name: Guardar API e dashboard desta arquitetura
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+        uses: actions/upload-artifact@v4
+        with:
+          name: finance-images-${{ matrix.arch }}
+          path: ${{ runner.temp }}/finance-images/images-${{ matrix.arch }}.tar
+          if-no-files-found: error
+          retention-days: 3
+          overwrite: true
+
+  release:
+    needs: integration
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: read
+    uses: ./.github/workflows/release.yaml
