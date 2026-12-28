@@ -35,9 +35,16 @@ python finance_app_server.py
 ```
 
 O servidor usa somente variáveis de ambiente do processo; ele não lê arquivos
-`.env` diretamente e não depende de `python-dotenv`. Se `FINANCE_DB_PATH` não
-estiver definido, o banco é criado como `finance.db` na raiz do repositório. A API
+`.env` diretamente e não depende de `python-dotenv`. A API
 escuta na porta `8001`.
+
+Para manter os três arquivos juntos, defina `FINANCE_DATA_DIR` com um diretório
+existente, gravável e fora de `web/`. A API testa a criação de um temporário ao
+iniciar. Os JSON são substituídos atomicamente no diretório de destino.
+`FINANCE_DB_PATH` tem prioridade somente para o SQLite. Sem as duas variáveis,
+os três arquivos ficam na raiz do projeto. Alterar o caminho não migra os dados.
+Um diretório vazio pode resultar em um novo banco. Confira o conteúdo antes
+de iniciar a aplicação em produção.
 
 ## Implantação com Nginx
 

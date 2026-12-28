@@ -16,9 +16,10 @@ from urllib.parse import unquote, urlparse
 
 ROOT = Path(__file__).resolve().parents[2]
 WEB_ROOT = ROOT / "web"
-DATABASE_FILE = Path(os.environ.get("FINANCE_DB_PATH", str(ROOT / "finance.db")))
-INVESTMENTS_FILE = ROOT / "investments.json"
-FIXED_INCOME_FILE = ROOT / "fixed_income.json"
+DATA_DIR = Path(os.environ.get("FINANCE_DATA_DIR", str(ROOT))).resolve()
+DATABASE_FILE = Path(os.environ.get("FINANCE_DB_PATH", str(DATA_DIR / "finance.db")))
+INVESTMENTS_FILE = DATA_DIR / "investments.json"
+FIXED_INCOME_FILE = DATA_DIR / "fixed_income.json"
 MAX_INVESTMENT_IMPORT_BYTES = 10 * 1024 * 1024
 MAX_INVESTMENT_RECORDS = 100_000
 MAX_FIXED_INCOME_IMPORT_BYTES = 10 * 1024 * 1024
@@ -1065,7 +1066,7 @@ class FinanceHandler(BaseHTTPRequestHandler):
                 with tempfile.NamedTemporaryFile(
                     mode="w",
                     encoding="utf-8",
-                    dir=ROOT,
+                    dir=FIXED_INCOME_FILE.parent,
                     prefix=".fixed-income-",
                     suffix=".tmp",
                     delete=False,
@@ -1140,7 +1141,7 @@ class FinanceHandler(BaseHTTPRequestHandler):
                 with tempfile.NamedTemporaryFile(
                     mode="w",
                     encoding="utf-8",
-                    dir=ROOT,
+                    dir=INVESTMENTS_FILE.parent,
                     prefix=".investments-",
                     suffix=".tmp",
                     delete=False,
@@ -1309,7 +1310,19 @@ class FinanceHandler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 
+def validate_storage() -> None:
+    for directory in (DATA_DIR, DATABASE_FILE.resolve().parent):
+        if directory.is_relative_to(WEB_ROOT.resolve()):
+            raise ValueError("Financial data must be outside the public web directory")
+    if "FINANCE_DATA_DIR" in os.environ:
+        if not os.environ["FINANCE_DATA_DIR"].strip() or not DATA_DIR.is_dir():
+            raise ValueError("FINANCE_DATA_DIR must point to an existing directory")
+        with tempfile.TemporaryFile(dir=DATA_DIR):
+            pass
+
+
 def main() -> None:
+    validate_storage()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), FinanceHandler)
     print(f"Finance app server listening on http://0.0.0.0:{PORT}")
     server.serve_forever()
