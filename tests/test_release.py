@@ -1,8 +1,12 @@
 """Exercise release gates without contacting GitHub or a registry."""
 
+import hashlib
+import io
 import json
 import os
 import subprocess
+import tarfile
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -101,15 +105,46 @@ class ReleaseTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             images.resolve("ref")
 
-    @patch("release_images.check_image", return_value=DIGESTS["api"])
+    def test_archive_config_bytes(self):
+        configs = {"api": b'{ "id": 1 }\n', "web": b'{"id":2}'}
+        entries = [
+            {"Config": key, "RepoTags": [f"finance-ci-{key}:amd64"]} for key in configs
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "images-amd64.tar"
+            with tarfile.open(path, "w") as bundle:
+                files = {**configs, "manifest.json": json.dumps(entries).encode()}
+                for name, data in files.items():
+                    info = tarfile.TarInfo(name)
+                    info.size = len(data)
+                    bundle.addfile(info, io.BytesIO(data))
+            actual = images.config_digests(path, "amd64")
+            for key, data in configs.items():
+                self.assertEqual(
+                    actual[f"finance-ci-{key}:amd64"],
+                    "sha256:" + hashlib.sha256(data).hexdigest(),
+                )
+            with self.assertRaisesRegex(ValueError, "Missing images"):
+                images.config_digests(path, "arm64")
+
     @patch("release_images.manifest")
     @patch("release_images.run")
-    def test_reject_replaced_config(self, run, manifest, _check):
-        run.side_effect = ["", f"tag: digest: {DIGESTS['web']} size: 512"]
+    def test_manifest_and_config_are_distinct(self, run, manifest):
+        run.return_value = f"tag: digest: {DIGESTS['web']} size: 512"
+        manifest.return_value = {"config": {"digest": DIGESTS["api"]}}
+        args = (REPOS["api"], "local", "amd64", "1-1", DIGESTS["api"])
+        self.assertEqual(images.push_child(*args), DIGESTS["web"])
         manifest.return_value = {"config": {"digest": DIGESTS["web"]}}
         with self.assertRaisesRegex(RuntimeError, "Published config"):
-            images.push_child(REPOS["api"], "local", "amd64", SHA, "1-1")
+            images.push_child(*args)
 
+    @patch(
+        "release_images.config_digests",
+        new=lambda path, arch: {
+            f"finance-ci-{key}:{arch}": digest for key, digest in DIGESTS.items()
+        },
+    )
+    @patch("release_images.check_image", new=lambda *args: None)
     @patch("release_images.run")
     @patch("release_images.push_child")
     @patch("release_images.resolve")
