@@ -45,7 +45,7 @@ RECORDS = {
 def request(base, route, record=None):
     body = None if record is None else json.dumps([record]).encode()
     req = Request(base + route, body, {"Content-Type": "application/json"})
-    with urlopen(req, timeout=5) as response:
+    with urlopen(req, timeout=8) as response:
         return response.read()
 
 
@@ -85,6 +85,18 @@ def inspect_value(container, expression):
     return subprocess.check_output(
         ["docker", "inspect", "-f", expression, container], text=True
     ).strip()
+
+
+def check_platform(compose):
+    expected = os.environ.get("DOCKER_DEFAULT_PLATFORM")
+    if not expected:
+        return
+    for service in ("finance-api", "finance-dashboard"):
+        image = inspect_value(compose("ps", "-q", service), "{{.Image}}")
+        actual = inspect_value(image, "{{.Os}}/{{.Architecture}}")
+        if actual != expected:
+            raise RuntimeError(f"{service}: expected {expected}, got {actual}")
+        print(f"PASS: {service} on {actual}")
 
 
 def check_recovery(compose, base):
@@ -140,6 +152,7 @@ def main():
     compose("config", "--quiet")
     try:
         compose("up", "-d", "--build", "--wait", "--wait-timeout", "60")
+        check_platform(compose)
         before = compose("ps", "-q", "finance-api", "finance-dashboard").splitlines()
         base = wait_ready(compose)
         for path in (

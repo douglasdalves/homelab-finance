@@ -89,7 +89,9 @@ web testa a página do dashboard e o endpoint pelo proxy a cada cinco
 segundos. Após três falhas consecutivas fora do período inicial, o Docker
 marca o serviço como `unhealthy`. Esse estado por si só não reinicia a API.
 O Nginx usa o DNS interno do Docker (`127.0.0.11`) com cache de dois segundos
-para reencontrar a API quando ela volta com outro IP.
+para reencontrar a API quando ela volta com outro IP. O limite de dois segundos
+para estabelecer a conexão evita uma espera longa ao tentar o endereço antigo.
+Esse limite não se aplica à duração de uma importação já em andamento.
 
 Para conferir pelo host, consulte `http://127.0.0.1:8085/api/health` ou ajuste
 a porta conforme `FINANCE_PORT`. Use `docker compose -f infra/compose.yaml ps`
@@ -184,3 +186,35 @@ pre-commit run --all-files
 ```
 
 Os hooks executam Ruff, Pylint e os testes unitários antes do commit.
+
+## Integração contínua
+
+O [workflow de CI](../.github/workflows/ci.yaml) executa em pushes para
+`main` e `staging`, em pull requests destinados à `main` e por acionamento
+manual. O primeiro job usa Python 3.13 para verificar lint, formatação,
+testes unitários e a configuração dos dois arquivos Compose.
+
+Após essa validação, dois jobs independentes constroem a API e o dashboard
+para Linux AMD64 e ARM64. O job ARM64 usa QEMU no runner AMD64. Cada job
+confere a arquitetura das imagens usadas pelos contêineres antes de testar
+o proxy, a persistência e a recuperação da API. Uma falha em qualquer
+arquitetura reprova a CI. O workflow tem acesso de leitura ao repositório
+e não publica imagens, cria releases ou acessa o Raspberry Pi.
+
+Para reproduzir a validação em Linux com Bash, Compose, Buildx e Python,
+execute os comandos abaixo na raiz. Ao testar uma arquitetura diferente
+da máquina, configure a emulação antes de iniciar.
+
+```bash
+bash tests/check_compose.sh
+DOCKER_DEFAULT_PLATFORM=linux/amd64 python3 tests/smoke_compose.py
+DOCKER_DEFAULT_PLATFORM=linux/arm64 python3 tests/smoke_compose.py
+```
+
+O [Compose do GHCR](../infra/compose.ghcr.yaml) é uma referência para a
+migração. A variável obrigatória `FINANCE_IMAGE_TAG` seleciona a mesma versão
+para os dois serviços. O diretório do host vem de `FINANCE_DATA_HOST_DIR`
+e usa por padrão `/home/dalves/homelab-data/finance`. Ele precisa existir e
+permitir escrita pelo UID 10001. O teste usa somente `docker compose config`
+nesse arquivo. Não execute `up` com ele enquanto a pilha antiga estiver ativa,
+pois os nomes dos contêineres e a porta 8085 são compartilhados.

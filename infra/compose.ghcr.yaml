@@ -1,0 +1,25 @@
+name: finance-dashboard
+
+services:
+  finance-api:
+    image: ghcr.io/douglasdalves/homelab-finance-api:${FINANCE_IMAGE_TAG:?Defina FINANCE_IMAGE_TAG}
+    container_name: dc-finance-api
+    restart: unless-stopped
+    volumes:
+      - type: bind
+        source: ${FINANCE_DATA_HOST_DIR:-/home/dalves/homelab-data/finance}
+        target: /data
+        bind:
+          create_host_path: false
+    expose:
+      - "8001"
+
+  finance-dashboard:
+    image: ghcr.io/douglasdalves/homelab-finance-web:${FINANCE_IMAGE_TAG:?Defina FINANCE_IMAGE_TAG}
+    container_name: dc-finance-dash
+    restart: unless-stopped
+    depends_on:
+      finance-api:
+        condition: service_healthy
+    ports:
+      - "8085:80"
