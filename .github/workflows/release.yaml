@@ -1,0 +1,40 @@
+name: Release
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  publish:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency:
+      group: finance-release-main
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      packages: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: finance-images-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/finance-images
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Publicar o par testado e criar a release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FINANCE_RUNNER: ${{ runner.environment }}
+        run: |
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          trap 'docker logout ghcr.io' EXIT
+          python3 release_version.py "$RUNNER_TEMP/finance-images"

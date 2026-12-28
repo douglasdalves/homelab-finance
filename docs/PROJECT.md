@@ -178,9 +178,9 @@ com gzip em outro diretório.
 
 ```powershell
 python -m unittest discover -s tests
-python -m ruff check src tests finance_app_server.py
-python -m ruff format --check src tests finance_app_server.py
-python -m pylint src tests
+python -m ruff check src tests finance_app_server.py release_images.py release_version.py
+python -m ruff format --check src tests finance_app_server.py release_images.py release_version.py
+python -m pylint src tests release_images.py release_version.py
 pre-commit install
 pre-commit run --all-files
 ```
@@ -190,7 +190,7 @@ Os hooks executam Ruff, Pylint e os testes unitários antes do commit.
 ## Integração contínua
 
 O [workflow de CI](../.github/workflows/ci.yaml) executa em pushes para
-`main` e `staging`, em pull requests destinados à `main` e por acionamento
+`develop`, `main` e `staging`, em pull requests destinados à `main` e por acionamento
 manual. O primeiro job usa Python 3.13 para verificar lint, formatação,
 testes unitários e a configuração dos dois arquivos Compose.
 
@@ -198,8 +198,9 @@ Após essa validação, dois jobs independentes constroem a API e o dashboard
 para Linux AMD64 e ARM64. O job ARM64 usa QEMU no runner AMD64. Cada job
 confere a arquitetura das imagens usadas pelos contêineres antes de testar
 o proxy, a persistência e a recuperação da API. Uma falha em qualquer
-arquitetura reprova a CI. O workflow tem acesso de leitura ao repositório
-e não publica imagens, cria releases ou acessa o Raspberry Pi.
+arquitetura reprova a CI. Os jobs de teste têm acesso de leitura ao repositório.
+Somente o job de release em push na `main` recebe permissões para gravar
+pacotes e criar tags e releases. Nenhum job acessa o Raspberry Pi.
 
 Para reproduzir a validação em Linux com Bash, Compose, Buildx e Python,
 execute os comandos abaixo na raiz. Ao testar uma arquitetura diferente
@@ -223,6 +224,43 @@ O [Compose do GHCR](../infra/compose.ghcr.yaml) é uma referência para a
 migração. A variável obrigatória `FINANCE_IMAGE_TAG` seleciona a mesma versão
 para os dois serviços. O diretório do host vem de `FINANCE_DATA_HOST_DIR`
 e usa por padrão `/home/dalves/homelab-data/finance`. Ele precisa existir e
-permitir escrita pelo UID 10001. O teste usa somente `docker compose config`
-nesse arquivo. Não execute `up` com ele enquanto a pilha antiga estiver ativa,
+permitir escrita pelo UID 10001. A validação inicial usa `docker compose config`.
+Não execute `up` com esse arquivo no servidor enquanto a pilha antiga estiver ativa,
 pois os nomes dos contêineres e a porta 8085 são compartilhados.
+
+## Publicação no GHCR
+
+O [workflow de release](../.github/workflows/release.yaml) recebe as imagens
+testadas na mesma execução da CI. Um push na `main` usa o título do PR
+mesclado nesse SHA ou, em push direto, o assunto do último commit do push.
+A primeira versão elegível é `v1.0.0`. Depois disso, vale a maior tag
+semântica estável do repositório.
+
+| Exemplo de título | Resultado partindo de v1.2.3 |
+| --- | --- |
+| `fix(api): corrigir importação` | `v1.2.4` |
+| `feat: adicionar relatório` | `v1.3.0` |
+| `feat(api)!: alterar contrato` ou `fix!: alterar formato` | `v2.0.0` |
+| `docs: atualizar guia`, `ci: ajustar testes` ou merge sem título elegível | Sem versão |
+
+Os arquivos TAR dos jobs da `main` ficam disponíveis por três dias. Cada
+arquivo contém a API e o Nginx de uma arquitetura. A publicação carrega os
+arquivos sem reconstruir as imagens, verifica arquitetura e revisão, envia
+as imagens candidatas e monta um índice por pacote.
+
+- `ghcr.io/douglasdalves/homelab-finance-api`
+- `ghcr.io/douglasdalves/homelab-finance-web`
+
+A tag Git anotada reserva os dois digests. A promoção confere os dois
+destinos antes de escrever as tags de versão. Em seguida, um runner hospedado
+inicia o Compose do GHCR com um diretório temporário e verifica
+`/api/health` e `/dashboard.html` pela porta 8085. A GitHub Release só é criada
+depois desse teste. As notas incluem o SHA, os dois digests e o aviso de
+migração. Descreva requisitos específicos de migração no PR e na documentação.
+
+Se a publicação parar, podem existir uma tag Git e imagens parciais no GHCR.
+Use a GitHub Release como sinal de disponibilidade do par. Se a `main` ainda
+apontar para o mesmo commit, reexecute o job que falhou. Uma reserva existente
+reutiliza os digests originais e uma tag divergente interrompe a promoção.
+Se os artefatos expirarem, reexecute todos os jobs. Uma release já publicada
+é ignorada. Não altere manualmente as tags de versão no registro.
