@@ -14,7 +14,13 @@ RCLONE_PATH="homelab-backups/finance"
 # Configuração opcional do container e do diretório local de backup
 CONTAINER_NAME="dc-finance-api"
 CONTAINER_DATABASE="/app/finance.db"
+# Por padrão, procura os JSON no diretório do banco. Quando os caminhos forem
+# diferentes, indique aqui o diretório dos JSON dentro do container.
+# CONTAINER_DATA_DIR="/app"
+# Use 1 somente em uma instalação sem carteira ou renda fixa cadastrada.
+# Arquivos ausentes serão registrados no manifesto do ZIP.
+ALLOW_MISSING_JSON="0"
 BACKUP_DIR="/var/backups/finance"
 
-# Quantos dias manter backups remotos antigos
+# Dias de retenção remota para ZIP e .db.gz. Use 0 para suspender a limpeza.
 RETENTION_DAYS="30"
