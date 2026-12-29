@@ -38,11 +38,23 @@ class PublicPathTests(unittest.TestCase):
                             self.fail("Missing database reported as healthy")
                     self.assertEqual(error.exception.code, 503)
                     self.assertEqual(json.load(error.exception), {"ok": False})
+                    with self.assertRaises(HTTPError) as head_error:
+                        with urlopen(Request(url, method="HEAD"), timeout=3):
+                            self.fail("HEAD reported missing database as healthy")
+                    with head_error.exception as response:
+                        self.assertEqual(response.code, 503)
+                        self.assertEqual(response.read(), b"")
                     self.assertFalse(database.exists())
                     initialize_database()
                     with urlopen(url, timeout=3) as response:
                         self.assertEqual(response.status, 200)
+                        length = response.headers["Content-Length"]
                         self.assertEqual(json.load(response), {"ok": True})
+                    request = Request(url + "/?probe=1", method="HEAD")
+                    with urlopen(request, timeout=3) as response:
+                        self.assertEqual(response.status, 200)
+                        self.assertEqual(response.headers["Content-Length"], length)
+                        self.assertEqual(response.read(), b"")
                 corrupt = Path(tmp) / "broken.db"
                 corrupt.write_bytes(b"invalid database")
                 with patch("finance_app.server.DATABASE_FILE", corrupt):

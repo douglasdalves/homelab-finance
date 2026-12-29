@@ -881,13 +881,22 @@ def database_ready() -> bool:
 class FinanceHandler(BaseHTTPRequestHandler):
     server_version = "FinanceAppServer/1.0"
 
+    def _handle_health(self, path: str) -> bool:
+        if path not in {"/api/health", "/api/health/"}:
+            return False
+        ready = database_ready()
+        self._send_json({"ok": ready}, status=200 if ready else 503)
+        return True
+
+    def do_HEAD(self):
+        if not self._handle_health(urlparse(self.path).path):
+            self.send_error(501, "Unsupported method ('HEAD')")
+
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
 
-        if path in {"/api/health", "/api/health/"}:
-            ready = database_ready()
-            self._send_json({"ok": ready}, status=200 if ready else 503)
+        if self._handle_health(path):
             return
 
         if path in {"/api/investments", "/api/investments/"}:
@@ -1325,7 +1334,8 @@ class FinanceHandler(BaseHTTPRequestHandler):
         self.send_header("Expires", "0")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
 
 
 def validate_storage() -> None:
