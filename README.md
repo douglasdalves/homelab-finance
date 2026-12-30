@@ -16,18 +16,36 @@ storage.
 ## Architecture
 
 ```text
-Browser
-  ├── Dashboard pages and styles (web/)
-  └── Same-origin /api requests
-            │
-            ▼
-       Nginx (deploy/nginx/)
-            │ /api/
-            ▼
- Finance API (src/finance_app/)
-      ├── SQLite database
-      └── Private investment JSON files
+                             Browser
+                                ↕
+                        HTTP / port 8085
+                                ↕
+                  ┌───────────────────────────┐
+                  │   Nginx / web container   │
+                  │   Dashboard · HTML/CSS    │
+                  └───────────────────────────┘
+                                ↕
+                        Same-origin /api/
+                      Docker network :8001
+                                ↕
+                  ┌───────────────────────────┐
+                  │    Python Finance API     │
+                  │   Validation · storage    │
+                  └───────────────────────────┘
+                                │
+                          Private /data
+              ┌─────────────────┴─────────────────┐
+              │                                   │
+┌───────────────────────────┐       ┌───────────────────────────┐
+│      SQLite database      │       │     Local JSON files      │
+│    Cash flow · housing    │       │Investments · fixed income │
+└───────────────────────────┘       └───────────────────────────┘
 ```
+
+In Docker Compose, Nginx serves the dashboard and forwards `/api/` to the
+Python API over the internal Docker network. The API persists data in a private
+volume or host bind mount. Versioned API and web images are deployed together by
+[homelab-deploy](https://github.com/douglasdalves/homelab-deploy).
 
 The web server should expose only the contents of `web/`. Configuration and
 financial data must remain outside the web document root. Keep the deployment
